@@ -54,6 +54,39 @@ final class SystemScreenshotTakeover {
         }
     }
 
+    /// Names of the files in the private folder now, so the one macOS writes next can be told apart.
+    func fileNames() -> Set<String> {
+        Set((try? FileManager.default.contentsOfDirectory(atPath: capturesFolder.path)) ?? [])
+    }
+
+    /// The screenshot macOS writes into the private folder for a capture that just happened: the
+    /// first file not in `before` that decodes as an image and has stopped growing. nil when none
+    /// arrives within `timeout` (e.g. the shot went to the clipboard).
+    func awaitNewImage(notIn before: Set<String>, timeout: TimeInterval, completion: @escaping (CGImage?) -> Void) {
+        let deadline = Date().addingTimeInterval(timeout)
+        var lastSize: [String: Int] = [:]
+        Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [capturesFolder] timer in
+            MainActor.assumeIsolated {
+                for name in self.fileNames().subtracting(before).sorted() where !name.hasPrefix(".") {
+                    let url = capturesFolder.appendingPathComponent(name)
+                    let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                    defer { lastSize[name] = size }
+                    guard size > 0, lastSize[name] == size,
+                          let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                          CGImageSourceGetStatus(source) == .statusComplete,
+                          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
+                    timer.invalidate()
+                    completion(image)
+                    return
+                }
+                if Date() >= deadline {
+                    timer.invalidate()
+                    completion(nil)
+                }
+            }
+        }
+    }
+
     private func read(_ key: String) -> Any? {
         return CFPreferencesCopyAppValue(key as CFString, domain)
     }

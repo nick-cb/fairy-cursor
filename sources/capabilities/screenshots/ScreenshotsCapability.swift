@@ -23,6 +23,8 @@ public final class ScreenshotsCapability: Capability {
     /// noticing (see `CaptureWatchdog`).
     private var watchdog = CaptureWatchdog()
     private var watchdogTimer: Timer?
+    /// What was in the private folder when the session started, to spot the file macOS writes.
+    private var filesBeforeSession: Set<String> = []
     private var id: String { Self.manifest.id }
 
     public init() {}
@@ -97,6 +99,7 @@ public final class ScreenshotsCapability: Capability {
         guard let host = host else { return }
         FairyLog.write("screenshot session started (\(mode.rawValue), \(destination.rawValue))")
         host.setCaptureUIVisible(true, owner: id)
+        filesBeforeSession = SystemScreenshotTakeover.shared.fileNames()
         watchdog.sessionStarted(interactive: mode != .screen)
         startWatchdogTimer()
     }
@@ -111,9 +114,25 @@ public final class ScreenshotsCapability: Capability {
             host.keepForRestore(capture.image, scale: capture.scale, capturedAt: capture.timestamp)
             return
         }
+        if capture.mode == .interactive, capture.destination != .clipboard, PanelStyle.isSelection {
+            // ⌘⇧5 "Capture Selected Portion": the monitor only knows the region from drags it saw,
+            // so capturing the selection the panel reopened with (or one moved or resized) came
+            // out as the whole display or the wrong region. macOS's own file has exactly the
+            // region the user chose; it lands in the private folder within ~0.5 s.
+            SystemScreenshotTakeover.shared.awaitNewImage(notIn: filesBeforeSession, timeout: 2) { [weak self] image in
+                if image == nil { FairyLog.write("no system screenshot file arrived → using the monitor's capture") }
+                self?.carry(image ?? capture.image, scale: capture.scale, takenAt: capture.timestamp)
+            }
+            return
+        }
+        carry(capture.image, scale: capture.scale, takenAt: capture.timestamp)
+    }
+
+    private func carry(_ image: CGImage, scale: CGFloat, takenAt date: Date) {
+        guard let host = host else { return }
         let kept = settings.keep
-        if kept { ScreenshotSaver.save(capture.image, scale: capture.scale, takenAt: capture.timestamp, in: host.capturesFolder) }
-        host.carry(capture.image, scale: capture.scale, capturedAt: capture.timestamp, kept: kept)
+        if kept { ScreenshotSaver.save(image, scale: scale, takenAt: date, in: host.capturesFolder) }
+        host.carry(image, scale: scale, capturedAt: date, kept: kept)
     }
 
     private func sessionEnded(cancelled: Bool) {
@@ -191,6 +210,15 @@ private struct ScreenshotSettingsRows: View {
                 : "Nothing is saved unless you drop it somewhere. Shaking throws it away.",
             isOn: $settings.keep
         )
+    }
+}
+
+/// The ⌘⇧5 panel's capture style, which it remembers in the screencapture defaults.
+enum PanelStyle {
+    static var isSelection: Bool {
+        let domain = "com.apple.screencapture" as CFString
+        CFPreferencesAppSynchronize(domain)
+        return (CFPreferencesCopyAppValue("style" as CFString, domain) as? String ?? "selection") == "selection"
     }
 }
 
