@@ -114,13 +114,15 @@ public final class ScreenshotsCapability: Capability {
             host.keepForRestore(capture.image, scale: capture.scale, capturedAt: capture.timestamp)
             return
         }
+        FairyLog.write("capture rect=\(capture.rect.map { "\($0)" } ?? "nil") dest=\(capture.destination.rawValue) panelStyleIsSelection=\(PanelStyle.isSelection)")
         if capture.mode == .interactive, capture.destination != .clipboard, PanelStyle.isSelection {
             // ⌘⇧5 "Capture Selected Portion": the monitor only knows the region from drags it saw,
             // so capturing the selection the panel reopened with (or one moved or resized) came
             // out as the whole display or the wrong region. macOS's own file has exactly the
             // region the user chose; it lands in the private folder within ~0.5 s.
             SystemScreenshotTakeover.shared.awaitNewImage(notIn: filesBeforeSession, timeout: 2) { [weak self] image in
-                if image == nil { FairyLog.write("no system screenshot file arrived → using the monitor's capture") }
+                if let image { FairyLog.write("using macOS's own file \(image.width)x\(image.height)") }
+                else { FairyLog.write("no system screenshot file arrived → using the monitor's capture") }
                 self?.carry(image ?? capture.image, scale: capture.scale, takenAt: capture.timestamp)
             }
             return

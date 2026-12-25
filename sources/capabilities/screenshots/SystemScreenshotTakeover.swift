@@ -14,6 +14,11 @@ final class SystemScreenshotTakeover {
     private let savedKey = SystemScreenshotLocation.savedKey          // marker: originals captured
     private let originalLocationKey = SystemScreenshotLocation.originalLocationKey
     private let originalThumbnailKey = "takeover.originalShowThumbnail"
+    // macOS 27 saves screenshots where `location-screenshot` says and no longer follows
+    // `location`, so both are redirected. Its own marker: installs that captured the originals
+    // before this key existed still need to remember it.
+    private let savedScreenshotLocationKey = "takeover.savedLocationScreenshot"
+    private let originalScreenshotLocationKey = SystemScreenshotLocation.originalScreenshotLocationKey
 
     let capturesFolder = SystemScreenshotLocation.privateFolder
 
@@ -28,12 +33,22 @@ final class SystemScreenshotTakeover {
             defaults.set(read("show-thumbnail"), forKey: originalThumbnailKey)
             defaults.set(true, forKey: savedKey)
         }
+        if !defaults.bool(forKey: savedScreenshotLocationKey) {
+            defaults.set(read("location-screenshot"), forKey: originalScreenshotLocationKey)
+            defaults.set(true, forKey: savedScreenshotLocationKey)
+        }
         write("location", capturesFolder.path as CFString)
+        write("location-screenshot", capturesFolder.path as CFString)
         write("show-thumbnail", kCFBooleanFalse)
         purge(olderThan: 0)
     }
 
     func restore() {
+        if defaults.bool(forKey: savedScreenshotLocationKey) {
+            write("location-screenshot", defaults.object(forKey: originalScreenshotLocationKey) as CFPropertyList?)
+            defaults.removeObject(forKey: savedScreenshotLocationKey)
+            defaults.removeObject(forKey: originalScreenshotLocationKey)
+        }
         guard defaults.bool(forKey: savedKey) else { return }
         write("location", defaults.object(forKey: originalLocationKey) as CFPropertyList?)
         write("show-thumbnail", defaults.object(forKey: originalThumbnailKey) as CFPropertyList?)
